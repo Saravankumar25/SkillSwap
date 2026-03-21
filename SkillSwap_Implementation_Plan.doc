@@ -1,0 +1,1097 @@
+﻿# SkillSwap Campus Collaboration Platform - Architecture Design
+
+A comprehensive architectural design for a MERN stack campus collaboration platform with Firebase Authentication and JWT-based authorization.
+
+---
+
+## 1. System Architecture Overview
+
+### Technology Stack
+
+**Frontend:**
+- React 18 with Vite
+- Firebase SDK (Authentication)
+- Axios (HTTP client)
+- React Router v6 (routing)
+- Context API / Zustand (state management)
+- TailwindCSS / CSS Modules (styling)
+
+**Backend:**
+- Node.js with Express.js
+- Firebase Admin SDK (token verification)
+- JWT (jsonwebtoken library)
+- Mongoose (MongoDB ODM)
+- express-validator (input validation)
+- cors, helmet, express-rate-limit (security)
+
+**Database:**
+- MongoDB Atlas (recommended for production)
+- Local MongoDB (development)
+
+**Authentication:**
+- Firebase Authentication (client-side)
+- JWT tokens (API authorization)
+
+### High-Level Architecture
+
+```mermaid
+graph TB
+    Client[React Frontend - Vite]
+    Firebase[Firebase Auth]
+    Backend[Express.js Backend]
+    MongoDB[(MongoDB Database)]
+    
+    Client -->|1. Login/Signup| Firebase
+    Firebase -->|2. ID Token| Client
+    Client -->|3. Exchange ID Token| Backend
+    Backend -->|4. Verify Token| Firebase
+    Backend -->|5. Issue JWT| Client
+    Client -->|6. API Requests + JWT| Backend
+    Backend -->|7. Data Operations| MongoDB
+    
+    style Firebase fill:#FFA500
+    style Backend fill:#68A063
+    style MongoDB fill:#4DB33D
+```
+
+---
+
+## 2. Authentication & Authorization Flow
+
+### Step-by-Step Auth Flow
+
+#### Phase 1: User Registration/Login (Firebase)
+
+1. **User Action**: User signs up/logs in via Firebase (email/password or Google)
+2. **Firebase Response**: Firebase returns ID token to frontend
+3. **Token Storage**: Frontend stores ID token temporarily
+
+#### Phase 2: Token Exchange (Firebase ID Token â†’ JWT)
+
+4. **Frontend Request**: Send Firebase ID token to backend `/api/auth/exchange-token`
+5. **Backend Verification**:
+   - Verify Firebase ID token using Firebase Admin SDK
+   - Extract user info (uid, email, etc.)
+6. **User Check**:
+   - Check if user exists in MongoDB by `firebaseUid`
+   - If new user â†’ create user document
+   - If existing â†’ fetch user data
+7. **JWT Generation**:
+   - Create JWT with payload: `{ userId, firebaseUid, email, role }`
+   - Sign with secret key
+   - Set expiration (e.g., 7 days)
+8. **Response**: Return JWT + user data to frontend
+
+#### Phase 3: API Authorization (JWT-based)
+
+9. **API Requests**: Frontend includes JWT in `Authorization: Bearer <token>` header
+10. **Backend Middleware**: `verifyJWT` middleware validates token
+11. **Route Access**: If valid, attach user data to `req.user` and proceed
+
+### Security Considerations
+
+> [!IMPORTANT]
+> - Never store Firebase ID tokens long-term (they expire in 1 hour)
+> - Store JWT in memory or httpOnly cookies (avoid localStorage for sensitive apps)
+> - Refresh JWTs before expiration using refresh token pattern
+> - Validate Firebase tokens server-side (never trust client)
+> - Use HTTPS in production
+
+### Auth Flow Diagram
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant FE as Frontend
+    participant FB as Firebase Auth
+    participant BE as Backend
+    participant DB as MongoDB
+
+    U->>FE: Login/Signup
+    FE->>FB: signInWithEmailAndPassword()
+    FB-->>FE: Firebase ID Token
+    
+    FE->>BE: POST /api/auth/exchange-token<br/>{idToken}
+    BE->>FB: verifyIdToken(idToken)
+    FB-->>BE: Decoded Token {uid, email}
+    
+    BE->>DB: Find/Create User by firebaseUid
+    DB-->>BE: User Document
+    
+    BE->>BE: Generate JWT<br/>{userId, role, email}
+    BE-->>FE: {jwt, user}
+    
+    FE->>FE: Store JWT in memory/cookie
+    
+    Note over FE,BE: Subsequent API Calls
+    FE->>BE: API Request<br/>Authorization: Bearer JWT
+    BE->>BE: Verify JWT
+    BE->>DB: Database Operations
+    DB-->>BE: Data
+    BE-->>FE: Response
+```
+
+---
+
+## 3. Database Schema Design (MongoDB/Mongoose)
+
+### User Schema
+
+```javascript
+{
+  firebaseUid: { type: String, required: true, unique: true, index: true },
+  email: { type: String, required: true, unique: true, lowercase: true },
+  displayName: { type: String, required: true },
+  profilePicture: { type: String, default: '' },
+  
+  // Profile Information
+  college: { type: String, required: true },
+  department: { type: String, required: true },
+  
+  // Skills & Interests
+  skills: [{ 
+    name: String, 
+    experienceLevel: { type: String, enum: ['beginner', 'intermediate', 'advanced'] }
+  }],
+  interests: [String],
+  bio: { type: String, maxlength: 500 },
+  
+  // Gamification
+  totalPoints: { type: Number, default: 0 },
+  pointsEarned: { type: Number, default: 0 },
+  pointsSpent: { type: Number, default: 0 },
+  collaborationCount: { type: Number, default: 0 },
+  
+  // Metadata
+  role: { type: String, enum: ['student', 'admin'], default: 'student' },
+  isActive: { type: Boolean, default: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}
+```
+
+**Indexes:**
+- `firebaseUid` (unique)
+- `email` (unique)
+- `totalPoints` (descending, for leaderboard queries)
+
+---
+
+### Project Schema
+
+```javascript
+{
+  title: { type: String, required: true, trim: true },
+  description: { type: String, required: true, maxlength: 2000 },
+  
+  // Owner Information
+  ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  
+  // Project Requirements
+  requiredSkills: [{
+    skill: String,
+    experienceLevel: { type: String, enum: ['beginner', 'intermediate', 'advanced'] }
+  }],
+  maxCollaborators: { type: Number, default: 5, min: 1 },
+  
+  // Rewards
+  pointsReward: { type: Number, required: true, min: 0 },
+  
+  // Status & Timeline
+  status: { 
+    type: String, 
+    enum: ['open', 'in-progress', 'completed', 'cancelled'], 
+    default: 'open',
+    index: true
+  },
+  deadline: { type: Date },
+  
+  // Collaborators
+  collaborators: [{
+    userId: { type: Schema.Types.ObjectId, ref: 'User' },
+    status: { type: String, enum: ['pending', 'accepted', 'rejected'], default: 'pending' },
+    appliedAt: { type: Date, default: Date.now },
+    acceptedAt: { type: Date },
+    pointsAwarded: { type: Number, default: 0 }
+  }],
+  
+  // Categories & Tags
+  category: { type: String },
+  tags: [String],
+  
+  // Metadata
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}
+```
+
+**Indexes:**
+- `ownerId`
+- `status`
+- `requiredSkills.skill` (for skill-based search)
+- `createdAt` (descending)
+
+---
+
+### Collaboration Schema
+
+```javascript
+{
+  projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+  applicantId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  
+  // Application Details
+  message: { type: String, maxlength: 500 },
+  relevantSkills: [String],
+  
+  // Status Tracking
+  status: { 
+    type: String, 
+    enum: ['pending', 'accepted', 'rejected', 'completed', 'withdrawn'], 
+    default: 'pending',
+    index: true
+  },
+  
+  // Points & Rewards
+  pointsAwarded: { type: Number, default: 0 },
+  
+  // Timestamps
+  appliedAt: { type: Date, default: Date.now },
+  respondedAt: { type: Date },
+  completedAt: { type: Date },
+  
+  // Metadata
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}
+```
+
+**Indexes:**
+- `projectId`
+- `applicantId`
+- `status`
+- Compound: `(applicantId, projectId)` (unique, prevent duplicate applications)
+
+---
+
+### Leaderboard (Optional - Can be computed)
+
+> [!TIP]
+> For small to medium scale, compute leaderboard on-the-fly from User collection.
+> For large scale, create a materialized view or separate collection updated via cron jobs.
+
+**Computed Approach (Recommended for MVP):**
+```javascript
+// Query directly from User collection
+User.find({ isActive: true })
+  .sort({ totalPoints: -1, collaborationCount: -1 })
+  .limit(100)
+  .select('displayName profilePicture college totalPoints collaborationCount')
+```
+
+**Materialized Leaderboard Schema (Optional):**
+```javascript
+{
+  userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true },
+  rank: { type: Number, index: true },
+  totalPoints: { type: Number },
+  collaborationCount: { type: Number },
+  lastUpdated: { type: Date, default: Date.now }
+}
+```
+
+---
+
+## 4. Backend API Structure
+
+### Folder Structure
+
+```
+backend/
+â”œâ”€â”€ src/
+â”‚   â”œâ”€â”€ config/
+â”‚   â”‚   â”œâ”€â”€ db.js                 # MongoDB connection
+â”‚   â”‚   â”œâ”€â”€ firebase.js           # Firebase Admin SDK initialization
+â”‚   â”‚   â””â”€â”€ env.js                # Environment variables
+â”‚   â”œâ”€â”€ middleware/
+â”‚   â”‚   â”œâ”€â”€ auth.js               # JWT verification middleware
+â”‚   â”‚   â”œâ”€â”€ errorHandler.js       # Global error handler
+â”‚   â”‚   â”œâ”€â”€ validate.js           # Input validation middleware
+â”‚   â”‚   â””â”€â”€ rbac.js               # Role-based access control
+â”‚   â”œâ”€â”€ models/
+â”‚   â”‚   â”œâ”€â”€ User.js
+â”‚   â”‚   â”œâ”€â”€ Project.js
+â”‚   â”‚   â””â”€â”€ Collaboration.js
+â”‚   â”œâ”€â”€ controllers/
+â”‚   â”‚   â”œâ”€â”€ authController.js
+â”‚   â”‚   â”œâ”€â”€ userController.js
+â”‚   â”‚   â”œâ”€â”€ projectController.js
+â”‚   â”‚   â”œâ”€â”€ collaborationController.js
+â”‚   â”‚   â””â”€â”€ leaderboardController.js
+â”‚   â”œâ”€â”€ routes/
+â”‚   â”‚   â”œâ”€â”€ auth.routes.js
+â”‚   â”‚   â”œâ”€â”€ user.routes.js
+â”‚   â”‚   â”œâ”€â”€ project.routes.js
+â”‚   â”‚   â”œâ”€â”€ collaboration.routes.js
+â”‚   â”‚   â””â”€â”€ leaderboard.routes.js
+â”‚   â”œâ”€â”€ services/
+â”‚   â”‚   â”œâ”€â”€ authService.js        # Firebase token verification
+â”‚   â”‚   â”œâ”€â”€ jwtService.js         # JWT generation/verification
+â”‚   â”‚   â””â”€â”€ pointsService.js      # Points calculation logic
+â”‚   â”œâ”€â”€ validators/
+â”‚   â”‚   â”œâ”€â”€ authValidator.js
+â”‚   â”‚   â”œâ”€â”€ projectValidator.js
+â”‚   â”‚   â””â”€â”€ userValidator.js
+â”‚   â”œâ”€â”€ utils/
+â”‚   â”‚   â”œâ”€â”€ apiResponse.js        # Standardized API responses
+â”‚   â”‚   â””â”€â”€ constants.js          # App constants
+â”‚   â””â”€â”€ app.js                    # Express app setup
+â”œâ”€â”€ .env.example
+â”œâ”€â”€ .gitignore
+â”œâ”€â”€ package.json
+â””â”€â”€ server.js                     # Entry point
+```
+
+---
+
+### API Endpoints
+
+#### Authentication Routes (`/api/auth`)
+
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| POST | `/exchange-token` | Exchange Firebase ID token for JWT | No |
+| POST | `/refresh` | Refresh expired JWT | No |
+| POST | `/logout` | Invalidate JWT (optional) | Yes |
+| GET | `/me` | Get current user profile | Yes |
+
+---
+
+#### User Routes (`/api/users`)
+
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| GET | `/profile` | Get own profile | Yes |
+| PUT | `/profile` | Update own profile | Yes |
+| GET | `/:userId` | Get user by ID (public info) | Yes |
+| GET | `/search` | Search users by skills | Yes |
+
+---
+
+#### Project Routes (`/api/projects`)
+
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| POST | `/` | Create new project | Yes |
+| GET | `/` | Get all projects (with filters) | Yes |
+| GET | `/:projectId` | Get project details | Yes |
+| PUT | `/:projectId` | Update project (owner only) | Yes |
+| DELETE | `/:projectId` | Delete project (owner only) | Yes |
+| GET | `/my-projects` | Get user's own projects | Yes |
+| GET | `/search` | Search projects by skills/tags | Yes |
+
+---
+
+#### Collaboration Routes (`/api/collaborations`)
+
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| POST | `/apply` | Apply to collaborate on project | Yes |
+| GET | `/project/:projectId` | Get all applications for a project (owner only) | Yes |
+| GET | `/my-applications` | Get user's applications | Yes |
+| PUT | `/:collaborationId/accept` | Accept collaboration (owner only) | Yes |
+| PUT | `/:collaborationId/reject` | Reject collaboration (owner only) | Yes |
+| PUT | `/:collaborationId/complete` | Mark collaboration as complete (owner) | Yes |
+| PUT | `/:collaborationId/withdraw` | Withdraw application (applicant) | Yes |
+| POST | `/:collaborationId/award-points` | Award points to collaborator (owner) | Yes |
+
+---
+
+#### Leaderboard Routes (`/api/leaderboard`)
+
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| GET | `/` | Get top users (limit, filters) | Yes |
+| GET | `/me` | Get current user's rank | Yes |
+
+---
+
+### Middleware Chain Example
+
+```javascript
+// Unprotected route
+router.post('/auth/exchange-token', authController.exchangeToken);
+
+// Protected route
+router.get('/users/profile', verifyJWT, userController.getProfile);
+
+// Protected + validated route
+router.post('/projects', verifyJWT, validateProject, projectController.createProject);
+
+// Protected + role-based route
+router.delete('/users/:userId', verifyJWT, requireAdmin, userController.deleteUser);
+```
+
+---
+
+### Sample Controllers
+
+#### authController.js
+
+```javascript
+const admin = require('../config/firebase');
+const jwtService = require('../services/jwtService');
+const User = require('../models/User');
+const { successResponse, errorResponse } = require('../utils/apiResponse');
+
+exports.exchangeToken = async (req, res) => {
+  try {
+    const { idToken, profileData } = req.body;
+    
+    // Verify Firebase ID token
+    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const { uid, email } = decodedToken;
+    
+    // Find or create user
+    let user = await User.findOne({ firebaseUid: uid });
+    
+    if (!user) {
+      // New user - create profile
+      user = await User.create({
+        firebaseUid: uid,
+        email: email,
+        displayName: profileData.displayName,
+        college: profileData.college,
+        department: profileData.department,
+        skills: profileData.skills || [],
+        interests: profileData.interests || []
+      });
+    }
+    
+    // Generate JWT
+    const jwt = jwtService.generateToken({
+      userId: user._id,
+      firebaseUid: user.firebaseUid,
+      email: user.email,
+      role: user.role
+    });
+    
+    return successResponse(res, {
+      token: jwt,
+      user: {
+        id: user._id,
+        email: user.email,
+        displayName: user.displayName,
+        role: user.role,
+        college: user.college,
+        department: user.department,
+        totalPoints: user.totalPoints
+      }
+    }, 'Authentication successful');
+    
+  } catch (error) {
+    return errorResponse(res, error.message, 401);
+  }
+};
+```
+
+---
+
+### Middleware Implementation
+
+#### auth.js - JWT Verification
+
+```javascript
+const jwtService = require('../services/jwtService');
+const { errorResponse } = require('../utils/apiResponse');
+
+const verifyJWT = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return errorResponse(res, 'No token provided', 401);
+    }
+    
+    const token = authHeader.split(' ')[1];
+    const decoded = jwtService.verifyToken(token);
+    
+    // Attach user info to request
+    req.user = {
+      userId: decoded.userId,
+      firebaseUid: decoded.firebaseUid,
+      email: decoded.email,
+      role: decoded.role
+    };
+    
+    next();
+  } catch (error) {
+    return errorResponse(res, 'Invalid or expired token', 401);
+  }
+};
+
+module.exports = verifyJWT;
+```
+
+---
+
+## 5. Frontend Structure (React + Vite)
+
+### Folder Structure
+
+```
+frontend/
+â”œâ”€â”€ public/
+â”œâ”€â”€ src/
+â”‚   â”œâ”€â”€ assets/
+â”‚   â”œâ”€â”€ components/
+â”‚   â”‚   â”œâ”€â”€ common/
+â”‚   â”‚   â”‚   â”œâ”€â”€ Navbar.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ Footer.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ Loader.jsx
+â”‚   â”‚   â”‚   â””â”€â”€ ProtectedRoute.jsx
+â”‚   â”‚   â”œâ”€â”€ auth/
+â”‚   â”‚   â”‚   â”œâ”€â”€ LoginForm.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ SignupForm.jsx
+â”‚   â”‚   â”‚   â””â”€â”€ ProfileSetup.jsx
+â”‚   â”‚   â”œâ”€â”€ projects/
+â”‚   â”‚   â”‚   â”œâ”€â”€ ProjectCard.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ ProjectList.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ ProjectDetail.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ CreateProject.jsx
+â”‚   â”‚   â”‚   â””â”€â”€ ProjectFilters.jsx
+â”‚   â”‚   â”œâ”€â”€ collaborations/
+â”‚   â”‚   â”‚   â”œâ”€â”€ ApplicationCard.jsx
+â”‚   â”‚   â”‚   â”œâ”€â”€ CollaborationList.jsx
+â”‚   â”‚   â”‚   â””â”€â”€ ApplyModal.jsx
+â”‚   â”‚   â””â”€â”€ leaderboard/
+â”‚   â”‚       â”œâ”€â”€ LeaderboardTable.jsx
+â”‚   â”‚       â””â”€â”€ UserRankCard.jsx
+â”‚   â”œâ”€â”€ contexts/
+â”‚   â”‚   â””â”€â”€ AuthContext.jsx
+â”‚   â”œâ”€â”€ hooks/
+â”‚   â”‚   â”œâ”€â”€ useAuth.js
+â”‚   â”‚   â”œâ”€â”€ useProjects.js
+â”‚   â”‚   â””â”€â”€ useLeaderboard.js
+â”‚   â”œâ”€â”€ pages/
+â”‚   â”‚   â”œâ”€â”€ HomePage.jsx
+â”‚   â”‚   â”œâ”€â”€ LoginPage.jsx
+â”‚   â”‚   â”œâ”€â”€ SignupPage.jsx
+â”‚   â”‚   â”œâ”€â”€ DashboardPage.jsx
+â”‚   â”‚   â”œâ”€â”€ ProjectsPage.jsx
+â”‚   â”‚   â”œâ”€â”€ ProjectDetailPage.jsx
+â”‚   â”‚   â”œâ”€â”€ MyProjectsPage.jsx
+â”‚   â”‚   â”œâ”€â”€ MyApplicationsPage.jsx
+â”‚   â”‚   â”œâ”€â”€ ProfilePage.jsx
+â”‚   â”‚   â””â”€â”€ LeaderboardPage.jsx
+â”‚   â”œâ”€â”€ services/
+â”‚   â”‚   â”œâ”€â”€ api.js                # Axios instance with interceptors
+â”‚   â”‚   â”œâ”€â”€ authService.js        # Firebase + JWT auth
+â”‚   â”‚   â”œâ”€â”€ projectService.js
+â”‚   â”‚   â”œâ”€â”€ collaborationService.js
+â”‚   â”‚   â””â”€â”€ leaderboardService.js
+â”‚   â”œâ”€â”€ utils/
+â”‚   â”‚   â”œâ”€â”€ constants.js
+â”‚   â”‚   â””â”€â”€ helpers.js
+â”‚   â”œâ”€â”€ App.jsx
+â”‚   â”œâ”€â”€ main.jsx
+â”‚   â””â”€â”€ index.css
+â”œâ”€â”€ .env.example
+â”œâ”€â”€ .gitignore
+â”œâ”€â”€ package.json
+â”œâ”€â”€ vite.config.js
+â””â”€â”€ index.html
+```
+
+---
+
+### Frontend Integration Strategy
+
+#### Step 1: Firebase Configuration
+
+```javascript
+// src/config/firebase.js
+import { initializeApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  // ... other config
+};
+
+const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+```
+
+---
+
+#### Step 2: Axios Instance with JWT Interceptor
+
+```javascript
+// src/services/api.js
+import axios from 'axios';
+
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  headers: {
+    'Content-Type': 'application/json'
+  }
+});
+
+// Request interceptor - attach JWT
+api.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('jwt'); // or from context/cookie
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// Response interceptor - handle errors
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      // Token expired - redirect to login
+      localStorage.removeItem('jwt');
+      window.location.href = '/login';
+    }
+    return Promise.reject(error);
+  }
+);
+
+export default api;
+```
+
+---
+
+#### Step 3: Auth Context
+
+```javascript
+// src/contexts/AuthContext.jsx
+import { createContext, useState, useEffect } from 'react';
+import { auth } from '../config/firebase';
+import { signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import { exchangeToken } from '../services/authService';
+
+export const AuthContext = createContext();
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [jwt, setJwt] = useState(localStorage.getItem('jwt'));
+  const [loading, setLoading] = useState(true);
+
+  // Exchange Firebase token for JWT
+  const handleTokenExchange = async (firebaseUser, profileData = null) => {
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const { token, user } = await exchangeToken(idToken, profileData);
+      
+      localStorage.setItem('jwt', token);
+      setJwt(token);
+      setUser(user);
+      
+      return user;
+    } catch (error) {
+      console.error('Token exchange failed:', error);
+      throw error;
+    }
+  };
+
+  // Login with email/password
+  const login = async (email, password) => {
+    const userCredential = await signInWithEmailAndPassword(auth, email, password);
+    return handleTokenExchange(userCredential.user);
+  };
+
+  // Google login
+  const loginWithGoogle = async () => {
+    const provider = new GoogleAuthProvider();
+    const userCredential = await signInWithPopup(auth, provider);
+    return handleTokenExchange(userCredential.user);
+  };
+
+  // Logout
+  const logout = () => {
+    localStorage.removeItem('jwt');
+    setJwt(null);
+    setUser(null);
+    auth.signOut();
+  };
+
+  // Check auth on mount
+  useEffect(() => {
+    const checkAuth = async () => {
+      if (jwt) {
+        try {
+          // Verify JWT is still valid by fetching current user
+          const response = await api.get('/auth/me');
+          setUser(response.data.user);
+        } catch (error) {
+          // JWT invalid
+          logout();
+        }
+      }
+      setLoading(false);
+    };
+    
+    checkAuth();
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ user, jwt, login, loginWithGoogle, logout, loading, handleTokenExchange }}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+```
+
+---
+
+#### Step 4: Protected Route Component
+
+```javascript
+// src/components/common/ProtectedRoute.jsx
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth';
+
+const ProtectedRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <div>Loading...</div>;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+};
+
+export default ProtectedRoute;
+```
+
+---
+
+#### Step 5: Service Layer Example
+
+```javascript
+// src/services/projectService.js
+import api from './api';
+
+export const getAllProjects = async (filters = {}) => {
+  const response = await api.get('/projects', { params: filters });
+  return response.data;
+};
+
+export const getProjectById = async (projectId) => {
+  const response = await api.get(`/projects/${projectId}`);
+  return response.data;
+};
+
+export const createProject = async (projectData) => {
+  const response = await api.post('/projects', projectData);
+  return response.data;
+};
+
+export const updateProject = async (projectId, updates) => {
+  const response = await api.put(`/projects/${projectId}`, updates);
+  return response.data;
+};
+
+export const deleteProject = async (projectId) => {
+  const response = await api.delete(`/projects/${projectId}`);
+  return response.data;
+};
+```
+
+---
+
+#### Step 6: Routing Setup
+
+```javascript
+// src/App.jsx
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { AuthProvider } from './contexts/AuthContext';
+import ProtectedRoute from './components/common/ProtectedRoute';
+
+import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
+import SignupPage from './pages/SignupPage';
+import DashboardPage from './pages/DashboardPage';
+import ProjectsPage from './pages/ProjectsPage';
+import LeaderboardPage from './pages/LeaderboardPage';
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignupPage />} />
+          
+          <Route path="/dashboard" element={
+            <ProtectedRoute>
+              <DashboardPage />
+            </ProtectedRoute>
+          } />
+          
+          <Route path="/projects" element={
+            <ProtectedRoute>
+              <ProjectsPage />
+            </ProtectedRoute>
+          } />
+          
+          <Route path="/leaderboard" element={
+            <ProtectedRoute>
+              <LeaderboardPage />
+            </ProtectedRoute>
+          } />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}
+
+export default App;
+```
+
+---
+
+## 6. Security Best Practices
+
+> [!IMPORTANT]
+> **Critical Security Measures**
+
+### Backend Security
+
+1. **Environment Variables**: Store all secrets in `.env` files
+   - Firebase service account key
+   - JWT secret key
+   - MongoDB connection string
+
+2. **Input Validation**: Use `express-validator` on all endpoints
+
+3. **Rate Limiting**: Implement `express-rate-limit` on auth endpoints
+
+4. **CORS Configuration**: Whitelist only frontend domain
+
+5. **Helmet.js**: Add security headers
+
+6. **MongoDB Injection Prevention**: Use Mongoose sanitization
+
+7. **JWT Best Practices**:
+   - Use strong secret keys (32+ characters)
+   - Set reasonable expiration times
+   - Consider refresh token pattern for long sessions
+
+### Frontend Security
+
+1. **Token Storage**:
+   - Use memory/context for sensitive apps
+   - Use httpOnly cookies for maximum security
+   - Avoid localStorage if possible (XSS vulnerable)
+
+2. **Environment Variables**: Prefix with `VITE_` for Vite
+
+3. **API Key Security**: Never expose Firebase Admin SDK keys on frontend
+
+4. **HTTPS Only**: Use HTTPS in production
+
+---
+
+## 7. Points System Logic
+
+### Points Flow
+
+1. **Project Creation**: Owner sets `pointsReward` (must have sufficient points)
+2. **Escrow**: Deduct points from owner when project is created (optional)
+3. **Collaboration Acceptance**: Points remain pending
+4. **Completion**: Owner marks collaboration as complete â†’ transfer points
+5. **Award Points**: Owner can distribute points to individual collaborators
+
+### Points Service Implementation
+
+```javascript
+// src/services/pointsService.js
+const User = require('../models/User');
+const Project = require('../models/Project');
+const Collaboration = require('../models/Collaboration');
+
+exports.awardPoints = async (collaborationId, pointsToAward, session) => {
+  const collaboration = await Collaboration.findById(collaborationId).session(session);
+  const project = await Project.findById(collaboration.projectId).session(session);
+  const owner = await User.findById(project.ownerId).session(session);
+  const collaborator = await User.findById(collaboration.applicantId).session(session);
+  
+  // Validate owner has enough points
+  if (owner.totalPoints < pointsToAward) {
+    throw new Error('Insufficient points');
+  }
+  
+  // Transfer points
+  owner.totalPoints -= pointsToAward;
+  owner.pointsSpent += pointsToAward;
+  
+  collaborator.totalPoints += pointsToAward;
+  collaborator.pointsEarned += pointsToAward;
+  collaborator.collaborationCount += 1;
+  
+  collaboration.pointsAwarded = pointsToAward;
+  collaboration.status = 'completed';
+  collaboration.completedAt = new Date();
+  
+  await owner.save({ session });
+  await collaborator.save({ session });
+  await collaboration.save({ session });
+  
+  return { owner, collaborator, collaboration };
+};
+```
+
+> [!TIP]
+> Use MongoDB transactions for points transfer to ensure atomicity
+
+---
+
+## 8. Environment Variables
+
+### Backend `.env`
+
+```env
+# Server
+PORT=5000
+NODE_ENV=development
+
+# MongoDB
+MONGODB_URI=mongodb://localhost:27017/skillswap
+# Or MongoDB Atlas: mongodb+srv://username:password@cluster.mongodb.net/skillswap
+
+# JWT
+JWT_SECRET=your-super-secret-jwt-key-min-32-characters
+JWT_EXPIRATION=7d
+
+# Firebase Admin SDK
+FIREBASE_PROJECT_ID=your-project-id
+FIREBASE_CLIENT_EMAIL=your-service-account-email
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+
+# CORS
+FRONTEND_URL=http://localhost:5173
+```
+
+### Frontend `.env`
+
+```env
+# API
+VITE_API_URL=http://localhost:5000/api
+
+# Firebase Client Config
+VITE_FIREBASE_API_KEY=your-api-key
+VITE_FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your-project-id
+VITE_FIREBASE_STORAGE_BUCKET=your-project.appspot.com
+VITE_FIREBASE_MESSAGING_SENDER_ID=123456789
+VITE_FIREBASE_APP_ID=1:123456789:web:abcdef
+```
+
+---
+
+## 9. Development Workflow
+
+### Initial Setup
+
+**Backend:**
+```bash
+cd backend
+npm init -y
+npm install express mongoose cors helmet express-rate-limit express-validator jsonwebtoken firebase-admin dotenv
+npm install --save-dev nodemon
+```
+
+**Frontend:**
+```bash
+npm create vite@latest frontend -- --template react
+cd frontend
+npm install
+npm install firebase axios react-router-dom
+```
+
+### Running the Application
+
+**Backend:**
+```bash
+cd backend
+npm run dev  # nodemon server.js
+```
+
+**Frontend:**
+```bash
+cd frontend
+npm run dev  # Vite dev server on port 5173
+```
+
+---
+
+## 10. Next Steps
+
+### Phase 1: Foundation
+- [x] Architecture design âœ“
+- [ ] Setup Firebase project
+- [ ] Initialize backend with Express + MongoDB
+- [ ] Initialize frontend with Vite + React
+- [ ] Implement authentication flow (Firebase + JWT)
+
+### Phase 2: Core Features
+- [ ] Implement User CRUD operations
+- [ ] Implement Project CRUD operations
+- [ ] Implement Collaboration system
+- [ ] Implement Points system with transactions
+- [ ] Build Leaderboard
+
+### Phase 3: Frontend Integration
+- [ ] Build authentication UI (Login/Signup)
+- [ ] Build Dashboard
+- [ ] Build Projects listing and detail pages
+- [ ] Build Collaboration application flow
+- [ ] Build Leaderboard UI
+- [ ] Build Profile management
+
+### Phase 4: Polish & Deploy
+- [ ] Add input validation and error handling
+- [ ] Add loading states and error messages
+- [ ] Implement search and filters
+- [ ] Add notifications (optional)
+- [ ] Testing (unit + integration)
+- [ ] Deploy backend (Railway, Render, Heroku)
+- [ ] Deploy frontend (Vercel, Netlify)
+
+---
+
+## Questions & Clarifications
+
+Before implementation, please confirm:
+
+1. **Initial Points**: Should new users get starting points, or must they earn exclusively through collaborations?
+
+2. **Point Distribution**: Should owners distribute points equally among collaborators, or customize per person?
+
+3. **Google Sign-In**: Required or optional for MVP?
+
+4. **Profile Verification**: Should users verify their college email (.edu domain)?
+
+5. **Project Approval**: Should projects be auto-published or require admin approval?
+
+6. **Skill Taxonomy**: Freeform text or predefined skill list?
+
+---
+
+This architecture provides a solid, scalable foundation for your SkillSwap platform. The separation of concerns, secure authentication flow, and clean API design will make development and future enhancements straightforward. Let me know if you'd like me to proceed with implementation or if you have any questions!

@@ -1,0 +1,112 @@
+.leaderboard-page {
+  padding: 3rem 0;
+  min-height: calc(100vh - 200px);
+}
+
+.page-subtitle {
+  text-align: center;
+  color: var(--text-secondary);
+  margin-bottom: 2rem;
+}
+
+.leaderboard-table {
+  overflow: hidden;
+}
+
+.table-header,
+.table-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 120px 140px;
+  gap: 1rem;
+  padding: 1rem;
+  align-items: center;
+}
+
+.table-header {
+  background: var(--bg-tertiary);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  margin-bottom: 0.5rem;
+}
+
+.table-row {
+  border-bottom: 1px solid var(--border-color);
+  transition: background var(--transition-base);
+}
+
+.table-row:last-child {
+  border-bottom: none;
+}
+
+.table-row:hover {
+  background: var(--bg-tertiary);
+}
+
+.table-row.current-user {
+  background: rgba(102, 126, 234, 0.1);
+  border: 1px solid var(--primary-color);
+  border-radius: var(--radius-md);
+  margin: 0.25rem 0;
+}
+
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: var(--text-lg);
+}
+
+.rank-1,
+.rank-2,
+.rank-3 {
+  font-size: 1.5rem;
+}
+
+.user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.user-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.user-college {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.points-value {
+  font-weight: 600;
+  color: var(--primary-light);
+  font-size: var(--text-lg);
+}
+
+@media (max-width: 768px) {
+  .table-header,
+  .table-row {
+    grid-template-columns: 60px 1fr 100px;
+    gap: 0.75rem;
+  }
+
+  .collabs-col {
+    display: none;
+  }
+
+  .rank-badge {
+    font-size: var(--text-base);
+  }
+
+  .rank-1,
+  .rank-2,
+  .rank-3 {
+    font-size: 1.25rem;
+  }
+}
